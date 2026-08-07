@@ -25,35 +25,14 @@ from src.report_language import (
     normalize_report_language,
 )
 from src.utils.data_processing import normalize_model_used
+from src.utils.markdown import clean_sniper_value, escape_markdown
 
 logger = logging.getLogger(__name__)
 
 
 def _escape_md(text: str) -> str:
-    """Escape markdown special chars (*ST etc)."""
-    if not text:
-        return ""
-    return text.replace("*", "\\*").replace("_", "\\_")
-
-
-def _clean_sniper_value(val: Any) -> str:
-    """Format sniper point value for display (strip label prefixes)."""
-    if val is None:
-        return "N/A"
-    if isinstance(val, (int, float)):
-        return str(val)
-    s = str(val).strip() if val else ""
-    if not s or s == "N/A":
-        return s or "N/A"
-    prefixes = [
-        "理想买入点：", "次优买入点：", "止损位：", "目标位：",
-        "理想买入点:", "次优买入点:", "止损位:", "目标位:",
-        "Ideal Entry:", "Secondary Entry:", "Stop Loss:", "Target:",
-    ]
-    for prefix in prefixes:
-        if s.startswith(prefix):
-            return s[len(prefix):]
-    return s
+    """Escape markdown special chars (*ST etc), including underscores for Jinja output."""
+    return escape_markdown(text, escape_underscore=True)
 
 
 def _resolve_templates_dir() -> Path:
@@ -160,7 +139,7 @@ def render(
         "models_used": models_used,
         "show_llm_model": show_llm_model,
         "escape_md": _escape_md,
-        "clean_sniper": _clean_sniper_value,
+        "clean_sniper": clean_sniper_value,
         "failed_checks": failed_checks,
         "history_by_code": {},
         "localize_operation_advice": localize_operation_advice,
