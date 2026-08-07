@@ -470,8 +470,8 @@ def _handle_get_stock_info(stock_code: str) -> dict:
     stock_name = stock_code.upper()
     try:
         stock_name = manager.get_stock_name(stock_code) or stock_name
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"get_stock_name failed for {stock_code}, using fallback name: {e}")
 
     return {
         "code": stock_code.upper(),
