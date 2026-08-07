@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [新功能] 新增热点题材、事件驱动、成长质量和预期重估策略。
 - [新功能] Web 新增告警中心 MVP，支持现有三类告警规则的创建、列表、启停、删除、dry-run 测试和触发历史查看。
 - [新功能] 告警中心 P4 记录真实通知尝试结果，并为持久化规则新增可查询的业务冷却状态。
+- [测试] 为覆盖率最低的模块补充离线单元测试：`analyzer_service`、`stock_service`、`history_comparison_service`、`stock_repo`、`analysis_repo`、`md2img`、`agent/tools/analysis_tools` 与 `api/v1/endpoints/stocks`。
 
 ## [3.17.1] - 2026-05-16
 
