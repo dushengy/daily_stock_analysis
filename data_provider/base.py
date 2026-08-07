@@ -36,6 +36,16 @@ logger = logging.getLogger(__name__)
 STANDARD_COLUMNS = ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
 
 
+# User-Agent 池，用于随机轮换（各爬虫型数据源共用）
+USER_AGENTS = [
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15',
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+]
+
+
 def unwrap_exception(exc: Exception) -> Exception:
     """
     Follow chained exceptions and return the deepest non-cyclic cause.
@@ -253,7 +263,135 @@ class BaseFetcher(ABC):
     
     name: str = "BaseFetcher"
     priority: int = 99  # 优先级数字越小越优先
-    
+
+    # 流控默认值，子类可在 __init__ 中覆盖
+    sleep_min: float = 1.0
+    sleep_max: float = 3.0
+    _last_request_time: Optional[float] = None
+
+    def _set_random_user_agent(self) -> None:
+        """
+        设置随机 User-Agent
+
+        通过修改 requests Session 的 headers 实现
+        这是关键的反爬策略之一
+        """
+        try:
+            random_ua = random.choice(USER_AGENTS)
+            logger.debug(f"设置 User-Agent: {random_ua[:50]}...")
+        except Exception as e:
+            logger.debug(f"设置 User-Agent 失败: {e}")
+
+    def _enforce_rate_limit(self) -> None:
+        """
+        强制执行速率限制
+
+        策略：
+        1. 检查距离上次请求的时间间隔
+        2. 如果间隔不足，补充休眠时间
+        3. 然后再执行随机 jitter 休眠
+        """
+        if self._last_request_time is not None:
+            elapsed = time.time() - self._last_request_time
+            min_interval = self.sleep_min
+            if elapsed < min_interval:
+                additional_sleep = min_interval - elapsed
+                logger.debug(f"补充休眠 {additional_sleep:.2f} 秒")
+                time.sleep(additional_sleep)
+
+        # 执行随机 jitter 休眠
+        self.random_sleep(self.sleep_min, self.sleep_max)
+        self._last_request_time = time.time()
+
+    def _calc_market_stats(self, df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+        """从行情 DataFrame 计算涨跌统计。"""
+        df = df.copy()
+
+        # 1. 提取基础比对数据：最新价、昨收
+        # 兼容不同接口返回的列名 sina/em efinance tushare xtdata
+        code_col = next((c for c in ['代码', '股票代码', 'ts_code', 'stock_code'] if c in df.columns), None)
+        name_col = next((c for c in ['名称', '股票名称', 'name'] if c in df.columns), None)
+        close_col = next((c for c in ['最新价', 'close', 'lastPrice'] if c in df.columns), None)
+        pre_close_col = next((c for c in ['昨收', '昨日收盘', 'pre_close', 'lastClose'] if c in df.columns), None)
+        amount_col = next((c for c in ['成交额', 'amount'] if c in df.columns), None)
+
+        if not all([code_col, name_col, close_col, pre_close_col, amount_col]):
+            logger.warning(f"行情数据缺少统计所需列，实际列: {list(df.columns)}")
+            return None
+
+        limit_up_count = 0
+        limit_down_count = 0
+        up_count = 0
+        down_count = 0
+        flat_count = 0
+
+        for code, name, current_price, pre_close, amount in zip(
+            df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
+        ):
+            # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
+            if (
+                pd.isna(current_price)
+                or pd.isna(pre_close)
+                or current_price in ['-']
+                or pre_close in ['-']
+                or amount == 0
+            ):
+                continue
+
+            # em、efinance 为str 需要转换为float
+            current_price = float(current_price)
+            pre_close = float(pre_close)
+
+            # 获取去除前缀的纯数字代码
+            pure_code = normalize_stock_code(str(code))
+
+            # A. 确定每只股票的涨跌幅比例 (使用纯数字代码判断)
+            if is_bse_code(pure_code):
+                ratio = 0.30
+            elif is_kc_cy_stock(pure_code):
+                ratio = 0.20
+            elif is_st_stock(name):
+                ratio = 0.05
+            else:
+                ratio = 0.10
+
+            # B. 严格按照 A 股规则计算涨跌停价：昨收 * (1 ± 比例) -> 四舍五入保留2位小数
+            limit_up_price = np.floor(pre_close * (1 + ratio) * 100 + 0.5) / 100.0
+            limit_down_price = np.floor(pre_close * (1 - ratio) * 100 + 0.5) / 100.0
+
+            limit_up_tolerance = round(abs(pre_close * (1 + ratio) - limit_up_price), 10)
+            limit_down_tolerance = round(abs(pre_close * (1 - ratio) - limit_down_price), 10)
+
+            # C. 精确比对
+            if current_price > 0:
+                if abs(current_price - limit_up_price) <= limit_up_tolerance:
+                    limit_up_count += 1
+                if abs(current_price - limit_down_price) <= limit_down_tolerance:
+                    limit_down_count += 1
+
+                if current_price > pre_close:
+                    up_count += 1
+                elif current_price < pre_close:
+                    down_count += 1
+                else:
+                    flat_count += 1
+
+        stats = {
+            'up_count': up_count,
+            'down_count': down_count,
+            'flat_count': flat_count,
+            'limit_up_count': limit_up_count,
+            'limit_down_count': limit_down_count,
+            'total_amount': 0.0,
+        }
+
+        # 成交额统计
+        if amount_col and amount_col in df.columns:
+            df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce')
+            stats['total_amount'] = (df[amount_col].sum() / 1e8)
+
+        return stats
+
     @abstractmethod
     def _fetch_raw_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """

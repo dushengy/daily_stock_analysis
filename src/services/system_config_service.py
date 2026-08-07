@@ -45,6 +45,7 @@ from src.core.config_registry import (
 from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.generation_params import apply_litellm_generation_params
 from src.notification_noise import validate_notification_timezone
+from src.notification_routing import ROUTABLE_NOTIFICATION_CHANNELS
 from src.notification_sender.gotify_sender import resolve_gotify_message_endpoint
 from src.notification_sender.ntfy_sender import resolve_ntfy_endpoint
 
@@ -107,21 +108,7 @@ class SystemConfigService:
             "skill": "specialist",
         }
     }
-    _NOTIFICATION_TEST_CHANNELS: Tuple[str, ...] = (
-        "wechat",
-        "feishu",
-        "telegram",
-        "email",
-        "pushover",
-        "ntfy",
-        "gotify",
-        "pushplus",
-        "serverchan3",
-        "custom",
-        "discord",
-        "slack",
-        "astrbot",
-    )
+    _NOTIFICATION_TEST_CHANNELS: Tuple[str, ...] = ROUTABLE_NOTIFICATION_CHANNELS
     _NOTIFICATION_TEST_KEY_MAP: Dict[str, Tuple[str, str]] = {
         "WECHAT_WEBHOOK_URL": ("wechat_webhook_url", "string"),
         "WECHAT_MSG_TYPE": ("wechat_msg_type", "string"),
