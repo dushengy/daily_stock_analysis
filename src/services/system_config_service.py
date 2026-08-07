@@ -276,8 +276,19 @@ class SystemConfigService:
 
         return raw_value
 
-    def get_config(self, include_schema: bool = True, mask_token: str = "******") -> Dict[str, Any]:
-        """Return current config values without server-side secret masking."""
+    def get_config(
+        self,
+        include_schema: bool = True,
+        mask_token: str = "******",
+        mask_sensitive: bool = False,
+    ) -> Dict[str, Any]:
+        """Return current config values.
+
+        When `mask_sensitive` is True, non-empty values of fields marked
+        `is_sensitive` are replaced by `mask_token` and flagged with
+        `is_masked`; the write path treats `mask_token` as "keep current
+        value", so masked payloads can still be submitted back unchanged.
+        """
         config_map = self._build_display_config_map(self._manager.read_config_map())
         registered_keys = set(get_registered_field_keys())
         all_keys = set(config_map.keys()) | registered_keys
@@ -298,11 +309,16 @@ class SystemConfigService:
             raw_value = config_map.get(key, "")
             field_schema = schema_by_key[key]
             display_value = self._resolve_display_value(raw_value, field_schema, raw_value_exists)
+            is_masked = bool(
+                mask_sensitive
+                and field_schema.get("is_sensitive", False)
+                and display_value
+            )
             item: Dict[str, Any] = {
                 "key": key,
-                "value": display_value,
+                "value": mask_token if is_masked else display_value,
                 "raw_value_exists": raw_value_exists,
-                "is_masked": False,
+                "is_masked": is_masked,
             }
             if include_schema:
                 item["schema"] = field_schema

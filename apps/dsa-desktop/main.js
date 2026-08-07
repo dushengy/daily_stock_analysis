@@ -1475,7 +1475,17 @@ async function createWindow() {
   );
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    // 仅允许 http/https 外链，避免 file:// 等协议被页面内容触发
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        shell.openExternal(parsed.toString());
+      } else {
+        logStartup(`Blocked external open for unsupported protocol: ${parsed.protocol}`);
+      }
+    } catch (_error) {
+      logStartup('Blocked external open for invalid URL');
+    }
     return { action: 'deny' };
   });
 
