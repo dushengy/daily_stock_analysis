@@ -117,8 +117,8 @@ def _sanitize_longbridge_env() -> None:
             os.environ["LONGBRIDGE_LOG_PATH"] = str(p / "longbridge_sdk.log")
             logger.debug("[Longbridge] 设置 LONGBRIDGE_LOG_PATH=%s",
                          os.environ["LONGBRIDGE_LOG_PATH"])
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[Longbridge] 设置 LONGBRIDGE_LOG_PATH 失败，SDK 将使用默认日志路径: %s", e)
 
     region = (os.getenv("LONGBRIDGE_REGION") or "").strip().lower()
     if region:
