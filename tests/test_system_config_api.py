@@ -99,14 +99,89 @@ class SystemConfigApiTestCase(unittest.TestCase):
         add_auth_middleware(app)
         return app
 
-    def test_get_config_returns_raw_secret_value(self) -> None:
-        payload = system_config.get_system_config(include_schema=True, service=self.service).model_dump(by_alias=True)
+    def test_get_config_returns_raw_secret_value_for_valid_session(self) -> None:
+        payload = system_config.get_system_config(
+            request=self._build_request(),
+            include_schema=True,
+            service=self.service,
+        ).model_dump(by_alias=True)
         item_map = {item["key"]: item for item in payload["items"]}
         self.assertEqual(item_map["GEMINI_API_KEY"]["value"], "secret-key-value")
         self.assertFalse(item_map["GEMINI_API_KEY"]["is_masked"])
 
+    def test_get_config_masks_secret_value_without_session(self) -> None:
+        payload = system_config.get_system_config(
+            request=self._build_request(cookies={}),
+            include_schema=True,
+            service=self.service,
+        ).model_dump(by_alias=True)
+        item_map = {item["key"]: item for item in payload["items"]}
+        self.assertEqual(item_map["GEMINI_API_KEY"]["value"], payload["mask_token"])
+        self.assertTrue(item_map["GEMINI_API_KEY"]["is_masked"])
+        self.assertEqual(item_map["STOCK_LIST"]["value"], "600519,000001")
+
+    def test_get_config_masks_secret_value_when_auth_disabled(self) -> None:
+        self.env_path.write_text(
+            "\n".join(
+                [
+                    "STOCK_LIST=600519,000001",
+                    "GEMINI_API_KEY=secret-key-value",
+                    "ADMIN_AUTH_ENABLED=false",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        payload = system_config.get_system_config(
+            request=self._build_request(),
+            include_schema=True,
+            service=self.service,
+        ).model_dump(by_alias=True)
+        item_map = {item["key"]: item for item in payload["items"]}
+        self.assertEqual(item_map["GEMINI_API_KEY"]["value"], payload["mask_token"])
+        self.assertTrue(item_map["GEMINI_API_KEY"]["is_masked"])
+
+    def test_get_config_keeps_raw_secret_in_desktop_mode(self) -> None:
+        os.environ["DSA_DESKTOP_MODE"] = "true"
+        payload = system_config.get_system_config(
+            request=self._build_request(cookies={}),
+            include_schema=True,
+            service=self.service,
+        ).model_dump(by_alias=True)
+        item_map = {item["key"]: item for item in payload["items"]}
+        self.assertEqual(item_map["GEMINI_API_KEY"]["value"], "secret-key-value")
+        self.assertFalse(item_map["GEMINI_API_KEY"]["is_masked"])
+
+    def test_masked_secret_submitted_back_keeps_stored_value(self) -> None:
+        masked = system_config.get_system_config(
+            request=self._build_request(cookies={}),
+            include_schema=False,
+            service=self.service,
+        ).model_dump(by_alias=True)
+        item_map = {item["key"]: item for item in masked["items"]}
+
+        system_config.update_system_config(
+            request=UpdateSystemConfigRequest(
+                config_version=masked["config_version"],
+                mask_token=masked["mask_token"],
+                reload_now=False,
+                items=[
+                    {"key": "GEMINI_API_KEY", "value": item_map["GEMINI_API_KEY"]["value"]},
+                    {"key": "STOCK_LIST", "value": "600519,300750"},
+                ],
+            ),
+            service=self.service,
+        )
+
+        env_content = self.env_path.read_text(encoding="utf-8")
+        self.assertIn("GEMINI_API_KEY=secret-key-value", env_content)
+        self.assertIn("STOCK_LIST=600519,300750", env_content)
+
     def test_get_config_schema_includes_help_metadata(self) -> None:
-        payload = system_config.get_system_config(include_schema=True, service=self.service).model_dump(by_alias=True)
+        payload = system_config.get_system_config(
+            request=self._build_request(), include_schema=True, service=self.service
+        ).model_dump(by_alias=True)
         item_map = {item["key"]: item for item in payload["items"]}
         stock_schema = item_map["STOCK_LIST"]["schema"]
 
@@ -115,7 +190,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertTrue(stock_schema["docs"])
 
     def test_get_config_schema_includes_notification_noise_fields(self) -> None:
-        payload = system_config.get_system_config(include_schema=True, service=self.service).model_dump(by_alias=True)
+        payload = system_config.get_system_config(
+            request=self._build_request(), include_schema=True, service=self.service
+        ).model_dump(by_alias=True)
         item_map = {item["key"]: item for item in payload["items"]}
 
         self.assertEqual(item_map["NOTIFICATION_DEDUP_TTL_SECONDS"]["schema"]["data_type"], "integer")
@@ -151,7 +228,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertEqual(check_map["llm_agent"]["status"], "inherited")
 
     def test_put_config_updates_secret_and_plain_field(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
         payload = system_config.update_system_config(
             request=UpdateSystemConfigRequest(
                 config_version=current["config_version"],
@@ -201,7 +280,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
             encoding="utf-8",
         )
 
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
         payload = system_config.update_system_config(
             request=UpdateSystemConfigRequest(
                 config_version=current["config_version"],
@@ -219,7 +300,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertIn("STOCK_LIST=600519,300750\n", env_content)
 
     def test_put_config_returns_startup_only_schedule_warning(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
         payload = system_config.update_system_config(
             request=UpdateSystemConfigRequest(
                 config_version=current["config_version"],
@@ -251,7 +334,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertNotIn("它属于启动期单次运行配置", schedule_warning)
 
     def test_put_config_returns_schedule_time_runtime_rebind_warning(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
         payload = system_config.update_system_config(
             request=UpdateSystemConfigRequest(
                 config_version=current["config_version"],
@@ -296,7 +381,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertEqual(payload["config_version"], self.manager.get_config_version())
 
     def test_import_system_config_merges_updates(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
 
         payload = system_config.import_system_config(
             request_obj=self._build_request(),
@@ -330,7 +417,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertEqual(context.exception.detail["error"], "config_version_conflict")
 
     def test_import_system_config_returns_bad_request_for_invalid_content(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
 
         with self.assertRaises(HTTPException) as context:
             system_config.import_system_config(
@@ -347,7 +436,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
         self.assertEqual(context.exception.detail["error"], "invalid_import_file")
 
     def test_import_system_config_returns_bad_request_for_empty_content(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
 
         with self.assertRaises(HTTPException) as context:
             system_config.import_system_config(
@@ -365,7 +456,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
 
     def test_config_env_endpoints_work_outside_desktop_mode(self) -> None:
         with patch.dict(os.environ, {"DSA_DESKTOP_MODE": "false"}, clear=False):
-            current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+            current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
 
             export_payload = system_config.export_system_config(
                 request=self._build_request(),
@@ -408,7 +501,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
             self.service = SystemConfigService(manager=self.manager)
             Config.reset_instance()
 
-            current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+            current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
 
             with self.assertRaises(HTTPException) as export_ctx:
                 system_config.export_system_config(
@@ -436,7 +531,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
             patch.dict(os.environ, {"DSA_DESKTOP_MODE": "false"}, clear=False),
             patch.object(system_config, "verify_session", return_value=False),
         ):
-            current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+            current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
             invalid_request = self._build_request({system_config.COOKIE_NAME: "invalid-session"})
 
             with self.assertRaises(HTTPException) as export_ctx:
@@ -490,7 +587,9 @@ class SystemConfigApiTestCase(unittest.TestCase):
             self.assertEqual(export_ctx.exception.detail["error"], "env_backup_access_denied")
 
     def test_config_env_endpoints_return_server_error_for_storage_permission_error(self) -> None:
-        current = system_config.get_system_config(include_schema=False, service=self.service).model_dump()
+        current = system_config.get_system_config(
+                request=self._build_request(), include_schema=False, service=self.service
+            ).model_dump()
 
         with patch.object(self.service, "export_env", side_effect=PermissionError("read denied")):
             with self.assertRaises(HTTPException) as export_ctx:

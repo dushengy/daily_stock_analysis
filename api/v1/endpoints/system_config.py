@@ -50,6 +50,23 @@ class EnvBackupAccessDenied(Exception):
         self.message = message
 
 
+def _is_trusted_secret_reader(request: Request) -> bool:
+    """Whether this request may read raw secret values.
+
+    Same trust boundary as raw `.env` backup access: the desktop runtime is
+    local-only, otherwise a valid admin session is required.
+    """
+    if os.getenv("DSA_DESKTOP_MODE") == "true":
+        return True
+
+    refresh_auth_state()
+    if not is_auth_enabled():
+        return False
+
+    cookie_val = request.cookies.get(COOKIE_NAME)
+    return bool(cookie_val and verify_session(cookie_val))
+
+
 def _allow_env_backup_access(request: Request) -> None:
     """Gate raw .env backup/restore to explicit secure modes.
 
@@ -95,15 +112,22 @@ def _raise_env_backup_access_error(exc: EnvBackupAccessDenied) -> None:
         500: {"description": "Internal server error", "model": ErrorResponse},
     },
     summary="Get system configuration",
-    description="Read current configuration from .env and return raw values.",
+    description=(
+        "Read current configuration from .env. Sensitive values are masked unless the "
+        "request comes from the desktop runtime or carries a valid admin session."
+    ),
 )
 def get_system_config(
+    request: Request,
     include_schema: bool = Query(True, description="Whether to include schema metadata"),
     service: SystemConfigService = Depends(get_system_config_service),
 ) -> SystemConfigResponse:
     """Load and return current system configuration."""
     try:
-        payload = service.get_config(include_schema=include_schema)
+        payload = service.get_config(
+            include_schema=include_schema,
+            mask_sensitive=not _is_trusted_secret_reader(request),
+        )
         return SystemConfigResponse.model_validate(payload)
     except Exception as exc:
         logger.error("Failed to load system configuration: %s", exc, exc_info=True)

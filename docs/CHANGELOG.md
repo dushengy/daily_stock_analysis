@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [新功能] 新增热点题材、事件驱动、成长质量和预期重估策略。
 - [新功能] Web 新增告警中心 MVP，支持现有三类告警规则的创建、列表、启停、删除、dry-run 测试和触发历史查看。
 - [新功能] 告警中心 P4 记录真实通知尝试结果，并为持久化规则新增可查询的业务冷却状态。
+- [修复] `GET /api/v1/system/config` 对未登录请求掩码敏感配置项，避免未开启 `ADMIN_AUTH_ENABLED` 时 API Key / Token / Webhook 明文外泄；桌面端与已登录会话行为不变。
+- [修复] 钉钉 Webhook 签名校验改为 fail-closed：缺少 `timestamp`/`sign` 或未配置 app_secret 时拒绝请求，并使用恒定时间比较签名。
+- [修复] 桌面端 `setWindowOpenHandler` 仅允许 http/https 外链，阻止页面内容触发其他协议的 `shell.openExternal`。
+- [修复] `JsonViewer` 渲染前转义 HTML，消除高亮逻辑中的 DOM XSS 风险。
+- [chore] 升级 Web 依赖锁定版本修复 npm audit 报告的漏洞（axios、vite、postcss、undici 等）。
 
 ## [3.17.1] - 2026-05-16
 

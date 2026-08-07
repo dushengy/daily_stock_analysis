@@ -60,15 +60,16 @@ class DingtalkPlatform(BotPlatform):
         3. 比对签名
         """
         if not self._app_secret:
-            logger.warning("[DingTalk] 未配置 app_secret，跳过签名验证")
-            return True
-        
-        timestamp = headers.get('timestamp', '')
-        sign = headers.get('sign', '')
-        
+            logger.warning("[DingTalk] 未配置 app_secret，拒绝请求")
+            return False
+
+        normalized_headers = {str(k).lower(): v for k, v in headers.items()}
+        timestamp = normalized_headers.get('timestamp', '')
+        sign = normalized_headers.get('sign', '')
+
         if not timestamp or not sign:
-            logger.warning("[DingTalk] 缺少签名参数")
-            return True  # 可能是不需要签名的请求
+            logger.warning("[DingTalk] 缺少签名参数，拒绝请求")
+            return False
         
         # 验证时间戳（1小时内有效）
         try:
@@ -90,7 +91,7 @@ class DingtalkPlatform(BotPlatform):
         ).digest()
         expected_sign = base64.b64encode(hmac_code).decode('utf-8')
         
-        if sign != expected_sign:
+        if not hmac.compare_digest(sign, expected_sign):
             logger.warning(f"[DingTalk] 签名验证失败")
             return False
         

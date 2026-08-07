@@ -31,11 +31,19 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // 转义 HTML，避免 JSON 内容注入标签
+  const escapeHtml = (text: string): string =>
+    text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/'/g, '&#39;');
+
   // 简单的语法高亮
   const highlightJson = (json: string): React.ReactNode => {
     return json.split('\n').map((line, index) => {
       // 高亮 key
-      let highlighted = line.replace(
+      let highlighted = escapeHtml(line).replace(
         /"([^"]+)":/g,
         '<span class="text-cyan-400">"$1"</span>:'
       );
